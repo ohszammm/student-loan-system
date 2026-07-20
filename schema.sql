@@ -21,3 +21,16 @@ CREATE TABLE IF NOT EXISTS loans (
         FOREIGN KEY (student_id) REFERENCES students(id)
         ON DELETE CASCADE
 );
+
+-- NEW: payments table (many payments belong to one loan -> 1:M relationship)
+CREATE TABLE IF NOT EXISTS payments (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    loan_id INT NOT NULL,
+    payment_amount DECIMAL(10,2) NOT NULL,
+    payment_date DATE NOT NULL,
+    payment_method ENUM('Cash', 'Bank Transfer', 'Online Payment') NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_payments_loan
+        FOREIGN KEY (loan_id) REFERENCES loans(id)
+        ON DELETE CASCADE
+);
