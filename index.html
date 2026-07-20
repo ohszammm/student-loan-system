@@ -94,6 +94,47 @@
     </table>
 </div>
 
+<!-- NEW: Payment Workspace -->
+<div class="container hidden" id="paymentView">
+    <button class="btn-back" onclick="closePaymentWorkspace()">&larr; Back to Loans</button>
+    <h2>Payments for Loan #<span id="paymentLoanId"></span></h2>
+
+    <p>
+        <strong>Loan Amount:</strong> &#8369;<span id="paymentLoanAmount"></span> &nbsp;|&nbsp;
+        <strong>Total Paid:</strong> &#8369;<span id="paymentTotalPaid"></span> &nbsp;|&nbsp;
+        <strong>Remaining Balance:</strong> &#8369;<span id="paymentRemainingBalance"></span>
+    </p>
+
+    <form id="paymentForm">
+        <input type="hidden" id="paymentId">
+        <input type="hidden" id="paymentLoanIdInput">
+        <input type="number" id="paymentAmount" placeholder="Payment Amount" step="0.01" min="0" required>
+        <input type="date" id="paymentDate" required>
+        <select id="paymentMethod" required>
+            <option value="" disabled selected>Payment Method</option>
+            <option value="Cash">Cash</option>
+            <option value="Bank Transfer">Bank Transfer</option>
+            <option value="Online Payment">Online Payment</option>
+        </select>
+        <button type="submit" id="paymentSubmitBtn">Add Payment</button>
+        <button type="button" id="paymentCancelBtn" class="cancel"
+                style="display:none;" onclick="resetPaymentForm()">Cancel</button>
+    </form>
+
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Amount</th>
+                <th>Date</th>
+                <th>Method</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody id="paymentTableBody"></tbody>
+    </table>
+</div>
+
 <script>
     // JavaScript for handling CRUD operations
     const API_URL = 'api.php'; // backend API endpoint
@@ -274,6 +315,8 @@
                     <td>
                         <button class="btn-edit" onclick='editLoan(${loan.id}, ${loan.amount}, ${JSON.stringify(loan.loan_type)}, ${JSON.stringify(loan.status)})'>Edit</button>
                         <button class="btn-delete" onclick="deleteLoan(${loan.id})">Delete</button>
+                        <button class="btn-loans" onclick='openPaymentWorkspace(${loan.id}, ${loan.amount})'>Payments</button>
+                        <button class="btn-view" onclick='openPaymentWorkspace(${loan.id}, ${loan.amount})'>View</button>
                     </td>
                 </tr>
             `;
@@ -349,6 +392,120 @@
         loanSubmitBtn.style.color = "white";
         loanCancelBtn.style.display = "none";
     }
+
+    // ===================== NEW: Payment Workspace =====================
+const paymentForm = document.getElementById('paymentForm');
+const paymentSubmitBtn = document.getElementById('paymentSubmitBtn');
+const paymentCancelBtn = document.getElementById('paymentCancelBtn');
+let currentLoanId = null;
+let currentLoanAmount = 0;
+
+function openPaymentWorkspace(loanId, loanAmount) {
+    currentLoanId = loanId;
+    currentLoanAmount = loanAmount;
+    document.getElementById('paymentLoanIdInput').value = loanId;
+    document.getElementById('paymentLoanId').textContent = loanId;
+    document.getElementById('paymentLoanAmount').textContent = Number(loanAmount).toFixed(2);
+    document.getElementById('loanView').classList.add('hidden');
+    document.getElementById('paymentView').classList.remove('hidden');
+    resetPaymentForm();
+    fetchPayments(loanId);
+}
+
+function closePaymentWorkspace() {
+    currentLoanId = null;
+    document.getElementById('paymentView').classList.add('hidden');
+    document.getElementById('loanView').classList.remove('hidden');
+}
+
+async function fetchPayments(loanId) {
+    const response = await fetch(`${API_URL}?resource=payments&loan_id=${loanId}`);
+    const data = await response.json();
+    const tbody = document.getElementById('paymentTableBody');
+    tbody.innerHTML = '';
+    document.getElementById('paymentTotalPaid').textContent =
+        Number(data.total_paid).toFixed(2);
+    document.getElementById('paymentRemainingBalance').textContent =
+        Number(data.remaining_balance).toFixed(2);
+    if (!data.payments || data.payments.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5">No payments yet for this loan.</td></tr>';
+        return;
+    }
+    data.payments.forEach(payment => {
+        tbody.innerHTML += `
+            <tr>
+                <td>${payment.id}</td>
+                <td>&#8369;${Number(payment.payment_amount).toFixed(2)}</td>
+                <td>${payment.payment_date}</td>
+                <td>${escapeHtml(payment.payment_method)}</td>
+                <td>
+                    <button class="btn-edit"
+                        onclick='editPayment(${payment.id}, ${payment.payment_amount},
+                        ${JSON.stringify(payment.payment_date)},
+                        ${JSON.stringify(payment.payment_method)})'>Edit</button>
+                    <button class="btn-delete"
+                        onclick="deletePayment(${payment.id})">Delete</button>
+                </td>
+            </tr>
+        `;
+    });
+}
+
+paymentForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('paymentId').value;
+    const loan_id = document.getElementById('paymentLoanIdInput').value;
+    const payment_amount = document.getElementById('paymentAmount').value;
+    const payment_date = document.getElementById('paymentDate').value;
+    const payment_method = document.getElementById('paymentMethod').value;
+    const payload = { loan_id, payment_amount, payment_date, payment_method };
+    let method = 'POST';
+    if (id) { payload.id = id; method = 'PUT'; }
+    const response = await fetch(`${API_URL}?resource=payments`, {
+        method: method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+    const result = await response.json();
+    alert(result.message || result.error);
+    resetPaymentForm();
+    fetchPayments(currentLoanId);
+});
+
+function editPayment(id, amount, date, method) {
+    document.getElementById('paymentId').value = id;
+    document.getElementById('paymentAmount').value = amount;
+    document.getElementById('paymentDate').value = date;
+    document.getElementById('paymentMethod').value = method;
+    paymentSubmitBtn.innerText = "Update Payment";
+    paymentSubmitBtn.style.backgroundColor = "#ffc107";
+    paymentSubmitBtn.style.color = "black";
+    paymentCancelBtn.style.display = "inline-block";
+}
+
+async function deletePayment(id) {
+    if (confirm("Are you sure you want to delete this payment?")) {
+        const response = await fetch(`${API_URL}?resource=payments`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id })
+        });
+        const result = await response.json();
+        alert(result.message || result.error);
+        fetchPayments(currentLoanId);
+    }
+}
+
+function resetPaymentForm() {
+    paymentForm.reset();
+    document.getElementById('paymentId').value = '';
+    document.getElementById('paymentLoanIdInput').value = currentLoanId ?? '';
+    paymentSubmitBtn.innerText = "Add Payment";
+    paymentSubmitBtn.style.backgroundColor = "#28a745";
+    paymentSubmitBtn.style.color = "white";
+    paymentCancelBtn.style.display = "none";
+}
+
 </script>
 </body>
 </html>
