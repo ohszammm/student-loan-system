@@ -26,7 +26,7 @@ header("Access-Control-Allow-Headers: Content-Type");
 $host = "db";
 $user = "root";
 $pass = "rootpassword";
-$dbname = "school_db";
+$dbname = "school_db";      
 
 try {
     $pdo = new PDO("mysql:host=$host;dbname=$dbname", $user, $pass); // Create a new PDO instance for database connection
@@ -41,9 +41,11 @@ $method   = $_SERVER['REQUEST_METHOD']; // Get the HTTP request method
 $resource = $_GET['resource'] ?? 'students'; // NEW: which table this request targets
 
 if ($resource === 'loans') {
-    handle_loans($pdo, $method);
+ handle_loans($pdo, $method);
+} elseif ($resource === 'payments') {
+ handle_payments($pdo, $method);
 } else {
-    handle_students($pdo, $method);
+ handle_students($pdo, $method);
 }
 
 /**
@@ -200,5 +202,116 @@ function handle_loans($pdo, $method) {
 function json_with_code($data, $code) {
     http_response_code($code);
     return json_encode($data);
+}
+/**
+* NEW: Payment CRUD. A payment always belongs to exactly one loan (loan_id FK).
+* GET ?resource=payments&loan_id=ID -> all payments + total_paid + remaining_balance
+* POST ?resource=payments -> add { loan_id, payment_amount, payment_date,
+payment_method }
+* PUT ?resource=payments -> update { id, payment_amount, payment_date, payment_method
+}
+* DELETE ?resource=payments -> remove { id }
+*/
+function handle_payments($pdo, $method) {
+ $allowed_methods = ['Cash', 'Bank Transfer', 'Online Payment'];
+ switch ($method) {
+ case 'GET':
+ $loan_id = $_GET['loan_id'] ?? null;
+ if (empty($loan_id)) {
+ echo json_with_code(["error" => "loan_id is required"], 400);
+ break;
+ }
+ // Get the original loan amount for balance calculation
+ $loanStmt = $pdo->prepare("SELECT amount FROM loans WHERE id = ?");
+ $loanStmt->execute([$loan_id]);
+ $loan = $loanStmt->fetch(PDO::FETCH_ASSOC);
+ if (!$loan) {
+ echo json_with_code(["error" => "Loan not found"], 404);
+ break;
+ }
+ $stmt = $pdo->prepare(
+ "SELECT * FROM payments WHERE loan_id = ? ORDER BY payment_date DESC"
+ );
+ $stmt->execute([$loan_id]);
+ $payments = $stmt->fetchAll(PDO::FETCH_ASSOC);
+ $totalPaid = 0;
+ foreach ($payments as $p) {
+ $totalPaid += (float)$p['payment_amount'];
+ }
+ $remainingBalance = (float)$loan['amount'] - $totalPaid;
+ echo json_encode([
+ "payments" => $payments,
+ "total_paid" => round($totalPaid, 2),
+ "remaining_balance" => round($remainingBalance, 2),
+ "loan_amount" => (float)$loan['amount']
+ ]);
+ break;
+ case 'POST':
+ $data = json_decode(file_get_contents("php://input"), true);
+ if (
+ !empty($data['loan_id']) &&
+ isset($data['payment_amount']) && is_numeric($data['payment_amount']) &&
+ !empty($data['payment_date']) &&
+ !empty($data['payment_method']) && in_array($data['payment_method'],
+$allowed_methods)
+ ) {
+ $stmt = $pdo->prepare(
+ "INSERT INTO payments (loan_id, payment_amount, payment_date,
+payment_method)
+ VALUES (?, ?, ?, ?)"
+ );
+ $stmt->execute([
+ $data['loan_id'],
+$data['payment_amount'],
+$data['payment_date'],
+$data['payment_method']
+ ]);
+ echo json_encode(["message" => "Payment added successfully!"]);
+ } else {
+ echo json_with_code(["error" =>
+ "Valid loan_id, payment_amount, payment_date, and payment_method are
+required"
+ ], 400);
+ }
+ break;
+ case 'PUT':
+ $data = json_decode(file_get_contents("php://input"), true);
+ if (
+ !empty($data['id']) &&
+ isset($data['payment_amount']) && is_numeric($data['payment_amount']) &&
+ !empty($data['payment_date']) &&
+ !empty($data['payment_method']) && in_array($data['payment_method'],
+$allowed_methods)
+ ) {
+ $stmt = $pdo->prepare(
+ "UPDATE payments
+ SET payment_amount = ?, payment_date = ?, payment_method = ?
+WHERE id = ?"
+ );
+ $stmt->execute([
+ $data['payment_amount'],
+$data['payment_date'],
+$data['payment_method'],
+$data['id']
+ ]);
+ echo json_encode(["message" => "Payment updated successfully!"]);
+ } else {
+ echo json_with_code(["error" => "Invalid data provided"], 400);
+ }
+ break;
+ case 'DELETE':
+ $data = json_decode(file_get_contents("php://input"), true);
+ if (!empty($data['id'])) {
+ $stmt = $pdo->prepare("DELETE FROM payments WHERE id = ?");
+ $stmt->execute([$data['id']]);
+ echo json_encode([ "message" => "Payment deleted successfully!"]);
+ } else {
+ echo json_with_code(["error" => "ID required"], 400);
+ }
+ break;
+ default:
+ echo json_with_code(["error" => "Method not allowed"], 405);
+ break;
+ }
 }
 ?>
